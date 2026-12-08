@@ -11,8 +11,15 @@ import {
   isLateCheckIn,
   normalizePhoneNumber,
   toInternationalWaPhone,
+  validateLiveSelfiePayload,
 } from './payrollLogic';
 import { INITIAL_EMPLOYEES, INITIAL_SETTINGS } from './seedData';
+import {
+  buildEmployeeSheetRows,
+  buildPayrollSheetRows,
+  extractSpreadsheetId,
+  parseEmployeeRowsFromSheet,
+} from './sheetsTransform';
 import type { PayrollEntry } from './types';
 
 const sampleEntry: PayrollEntry = {
@@ -134,4 +141,86 @@ test('buildTreasurerQrPayload generates deterministic verification code and sign
   assert.match(res1.qrText, /DOKUMEN SAH SLIP GAJI YAYASAN/);
   assert.match(res1.qrText, new RegExp(emp.niy));
   assert.match(res1.qrText, new RegExp(res1.verificationCode));
+});
+
+test('extractSpreadsheetId parses both full Google Sheets URLs and raw IDs', () => {
+  assert.equal(
+    extractSpreadsheetId(
+      'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0',
+    ),
+    '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
+  );
+  assert.equal(
+    extractSpreadsheetId('1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'),
+    '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
+  );
+  assert.equal(extractSpreadsheetId('short'), null);
+});
+
+test('Google Sheets transform builders and employee parser round-trip accurately', () => {
+  const emp = INITIAL_EMPLOYEES[3];
+  const payrollRows = buildPayrollSheetRows([emp], [sampleEntry], INITIAL_SETTINGS, '2026-12');
+  assert.equal(payrollRows[3][1], 'NIY');
+  assert.equal(payrollRows[4][1], emp.niy);
+  assert.equal(payrollRows[4][2], emp.namaLengkap);
+
+  const empRows = buildEmployeeSheetRows([emp]);
+  assert.equal(empRows.length, 2);
+  assert.equal(empRows[1][3], emp.noHp);
+
+  const parsedNew = parseEmployeeRowsFromSheet(
+    [
+      empRows[0],
+      [9, 'Ustadz Baru, S.Pd.', '20260101099', '081241009999', 'SDIT', 'Guru', '2024-01-01', '', 24, 'beras', 'pegawai', 'Aktif'],
+    ],
+    new Set([emp.noHp]),
+  );
+  assert.equal(parsedNew.length, 1);
+  assert.equal(parsedNew[0].error, undefined);
+  assert.equal(parsedNew[0].riceOption, 'beras');
+  assert.equal(parsedNew[0].noHp, '081241009999');
+
+  const parsedDup = parseEmployeeRowsFromSheet(empRows, new Set([emp.noHp]));
+  assert.equal(parsedDup[0].error, 'No. HP sudah terdaftar di sistem');
+});
+
+test('validateLiveSelfiePayload enforces live_camera source and fresh capture timestamp', () => {
+  const nowMs = Date.UTC(2026, 11, 7, 1, 0, 0);
+  const validDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+
+  assert.deepEqual(
+    validateLiveSelfiePayload(
+      {
+        selfieDataUrl: validDataUrl,
+        captureSource: 'live_camera',
+        capturedAt: new Date(nowMs - 10_000).toISOString(),
+      },
+      nowMs,
+    ),
+    { valid: true },
+  );
+
+  // Reject uploaded file without live_camera marker
+  const uploadAttempt = validateLiveSelfiePayload(
+    {
+      selfieDataUrl: validDataUrl,
+      captureSource: 'file_upload',
+      capturedAt: new Date(nowMs).toISOString(),
+    },
+    nowMs,
+  );
+  assert.equal(uploadAttempt.valid, false);
+  assert.match(uploadAttempt.error || '', /tidak menerima unggah foto/i);
+
+  // Reject stale capture (> 5 minutes old)
+  const staleAttempt = validateLiveSelfiePayload(
+    {
+      selfieDataUrl: validDataUrl,
+      captureSource: 'live_camera',
+      capturedAt: new Date(nowMs - 6 * 60 * 1000).toISOString(),
+    },
+    nowMs,
+  );
+  assert.equal(staleAttempt.valid, false);
+  assert.match(staleAttempt.error || '', /kedaluwarsa/i);
 });

@@ -26,9 +26,8 @@ export async function apiRequest<T>(
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const data = contentType.includes('application/json')
-    ? await response.json()
-    : await response.text();
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await response.json() : await response.text();
 
   if (!response.ok) {
     const errMsg =
@@ -36,6 +35,10 @@ export async function apiRequest<T>(
         ? String((data as { error: string }).error)
         : `Permintaan gagal (HTTP ${response.status})`;
     throw new Error(errMsg);
+  }
+
+  if (url.startsWith('/api/') && !isJson) {
+    throw new Error('Server API mengembalikan format tidak valid (bukan JSON).');
   }
 
   return data as T;

@@ -8,7 +8,6 @@ import {
   MapPin,
   RefreshCw,
   ShieldAlert,
-  Upload,
 } from 'lucide-react';
 import {
   evaluateGeofence,
@@ -52,6 +51,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [selfieDataUrl, setSelfieDataUrl] = useState<string>('');
+  const [selfieCapturedAt, setSelfieCapturedAt] = useState<string>('');
 
   // Action state
   const [submitting, setSubmitting] = useState(false);
@@ -185,8 +185,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     } catch (err) {
       setCameraError(
         err instanceof Error
-          ? `${err.message} Gunakan unggah foto kamera di bawah sebagai alternatif.`
-          : 'Kamera tidak dapat diakses. Gunakan unggah foto kamera di bawah.',
+          ? `Kamera tidak dapat diakses (${err.message}). Aktifkan izin kamera pada perangkat Anda karena absensi hanya menerima foto selfie langsung.`
+          : 'Kamera tidak dapat diakses. Aktifkan izin kamera pada perangkat Anda.',
       );
     }
   };
@@ -201,70 +201,43 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
   const captureFromVideo = () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      setCameraError('Kamera belum siap. Tunggu 1 detik hingga gambar kamera tampil lalu tekan Ambil Foto.');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    // Mirror selfie frame horizontally like front camera while keeping watermark readable
+    ctx.save();
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
 
     // Bake timestamp & location watermark onto selfie
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-    ctx.fillRect(0, canvas.height - 44, canvas.width, 44);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+    ctx.fillRect(0, canvas.height - 46, canvas.width, 46);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 14px sans-serif';
     ctx.fillText(
       `${user.namaLengkap} · ${displayTime.tanggal} ${displayTime.hhmmss} WITA`,
       12,
-      canvas.height - 22,
+      canvas.height - 24,
     );
     ctx.font = '12px monospace';
     ctx.fillText(
-      coords ? `GPS: ${coords.lat}, ${coords.lng}` : 'GPS: Belum terbaca',
+      coords ? `GPS: ${coords.lat}, ${coords.lng} · KAMERA LANGSUNG` : 'KAMERA LANGSUNG',
       12,
-      canvas.height - 7,
+      canvas.height - 8,
     );
 
     setSelfieDataUrl(canvas.toDataURL('image/jpeg', 0.85));
+    setSelfieCapturedAt(new Date().toISOString());
     stopCamera();
-  };
-
-  const handleSelfieUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxW = 640;
-        const scale = Math.min(1, maxW / img.width);
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
-        ctx.fillRect(0, canvas.height - 40, canvas.width, 40);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.fillText(
-          `${user.namaLengkap} · ${displayTime.tanggal} ${displayTime.hhmmss}`,
-          10,
-          canvas.height - 20,
-        );
-        ctx.font = '11px monospace';
-        ctx.fillText(
-          coords ? `GPS: ${coords.lat}, ${coords.lng}` : 'GPS: Menunggu',
-          10,
-          canvas.height - 6,
-        );
-        setSelfieDataUrl(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleAttendanceSubmit = async (mode: 'check-in' | 'check-out') => {
@@ -272,14 +245,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     if (!coords) {
       setFeedback({
         type: 'error',
-        text: 'Koordinat lokasi GPS belum terbaca. Klik "Deteksi Ulang GPS" terlebih dahulu.',
+        text: 'Koordinat lokasi GPS belum terbaca. Klik "Deteksi Ulang" terlebih dahulu.',
       });
       return;
     }
-    if (!selfieDataUrl) {
+    if (!selfieDataUrl || !selfieCapturedAt) {
       setFeedback({
         type: 'error',
-        text: 'Foto selfie wajib diambil atau diunggah sebelum menyimpan absensi.',
+        text: 'Foto selfie langsung dari kamera wajib diambil sebelum menyimpan absensi.',
       });
       return;
     }
@@ -294,10 +267,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           latitude: coords.lat,
           longitude: coords.lng,
           selfieDataUrl,
+          captureSource: 'live_camera',
+          capturedAt: selfieCapturedAt,
         }),
       });
       await onRefreshData();
       setSelfieDataUrl('');
+      setSelfieCapturedAt('');
       if (mode === 'check-out' && res.record.checkOutStatus === 'Pulang Cepat') {
         setFeedback({
           type: 'warn',
@@ -505,12 +481,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           )}
         </div>
 
-        {/* Step 2: Mandatory Selfie Capture */}
+          {/* Step 2: Mandatory Live Camera Selfie Capture Only */}
         <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Camera className="w-4 h-4 text-teal-700 shrink-0" />
-              <span>2. Foto Selfie (Wajib)</span>
+              <span>2. Foto Selfie Kamera Langsung (Wajib)</span>
             </h3>
             {!cameraActive && (
               <button
@@ -519,7 +495,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>Buka Kamera</span>
+                <span>{selfieDataUrl ? 'Foto Ulang' : 'Buka Kamera'}</span>
               </button>
             )}
           </div>
@@ -538,7 +514,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   autoPlay
                   playsInline
                   muted
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover -scale-x-100"
                 />
               </div>
               <div className="flex items-center gap-2">
@@ -547,7 +523,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   onClick={captureFromVideo}
                   className="flex-1 min-h-[44px] px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
                 >
-                  Ambil Foto Sekarang
+                  Ambil Foto Selfie Sekarang
                 </button>
                 <button
                   type="button"
@@ -569,30 +545,39 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setSelfieDataUrl('')}
+                onClick={() => {
+                  setSelfieDataUrl('');
+                  setSelfieCapturedAt('');
+                }}
                 className="text-xs text-red-700 hover:underline font-medium cursor-pointer"
               >
-                Hapus & ambil ulang foto selfie
+                Hapus &amp; ambil ulang foto selfie
               </button>
             </div>
           )}
 
           {!cameraActive && !selfieDataUrl && (
-            <div className="border border-dashed border-slate-300 rounded-xl p-5 text-center space-y-3">
-              <p className="text-xs text-slate-600">
-                Belum ada foto selfie. Buka kamera di atas atau pilih foto langsung dari kamera perangkat:
-              </p>
-              <label className="inline-flex min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg items-center gap-2 cursor-pointer">
-                <Upload className="w-4 h-4 text-teal-700" />
-                <span>Ambil / Pilih Foto Kamera</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="user"
-                  onChange={handleSelfieUpload}
-                  className="sr-only"
-                />
-              </label>
+            <div className="border border-dashed border-slate-300 rounded-xl p-6 text-center space-y-3 bg-slate-50/70">
+              <div className="w-11 h-11 mx-auto rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-700">
+                <Camera className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-slate-800">
+                  Wajib Ambil Selfie Langsung via Kamera
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  Demi keaslian absensi, sistem hanya menerima foto selfie langsung dari kamera
+                  perangkat dan tidak menerima unggah foto dari galeri atau file.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={startCamera}
+                className="inline-flex min-h-[44px] px-5 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg items-center gap-2 cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                <span>Buka Kamera Selfie</span>
+              </button>
             </div>
           )}
 

@@ -8,12 +8,14 @@ import {
   LogOut,
   Menu,
   Settings,
+  Table2,
   Users,
   X,
 } from 'lucide-react';
 import { AttendanceView } from './components/AttendanceView';
 import { DashboardView, type ActiveTab } from './components/DashboardView';
 import { EmployeesView } from './components/EmployeesView';
+import { GoogleSheetsView } from './components/GoogleSheetsView';
 import { LeaveView } from './components/LeaveView';
 import { LoginView } from './components/LoginView';
 import { PayrollView } from './components/PayrollView';
@@ -29,6 +31,7 @@ import type {
   PayrollEntry,
 } from './shared/types';
 import { apiRequest, setAuthToken } from './utils/api';
+import { clearCachedAccessToken } from './utils/googleAuth';
 
 function getCurrentWitaPeriod(): string {
   const wita = new Date(Date.now() + 8 * 60 * 60 * 1000);
@@ -62,7 +65,11 @@ export default function App() {
       alamatLengkap: string;
       logoDataUrl: string;
     }>('/api/public/foundation')
-      .then((res) => setPublicFoundation(res))
+      .then((res) => {
+        if (res && typeof res === 'object' && typeof res.namaSit === 'string') {
+          setPublicFoundation(res);
+        }
+      })
       .catch(() => {
         // Fallback to defaults if initial request fails
       });
@@ -109,6 +116,7 @@ export default function App() {
 
   const handleLogout = () => {
     setAuthToken(null);
+    clearCachedAccessToken();
     setUser(null);
     setActiveTab('dashboard');
     setMobileMenuOpen(false);
@@ -165,6 +173,12 @@ export default function App() {
       label: isAdmin ? 'Penggajian & Slip' : 'Slip Gaji Saya',
       shortLabel: 'Gaji',
       icon: FileSpreadsheet,
+    },
+    {
+      id: 'sheets',
+      label: 'Google Sheets',
+      shortLabel: 'Sheets',
+      icon: Table2,
     },
     {
       id: 'pengaturan',
@@ -370,6 +384,18 @@ export default function App() {
                 setPeriode(nextPeriod);
                 loadAllData(nextPeriod);
               }}
+              onRefreshData={() => loadAllData()}
+            />
+          )}
+
+          {activeTab === 'sheets' && (
+            <GoogleSheetsView
+              user={user}
+              employees={employees}
+              attendance={attendance}
+              payroll={payroll}
+              settings={settings}
+              periode={periode}
               onRefreshData={() => loadAllData()}
             />
           )}

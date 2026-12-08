@@ -30,6 +30,7 @@ export type ActiveTab =
   | 'ijin'
   | 'pegawai'
   | 'penggajian'
+  | 'sheets'
   | 'pengaturan'
   | 'profil';
 

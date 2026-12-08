@@ -353,3 +353,42 @@ export function buildTreasurerQrPayload(
   return { qrText, verificationCode };
 }
 
+export function validateLiveSelfiePayload(
+  payload: {
+    selfieDataUrl?: unknown;
+    captureSource?: unknown;
+    capturedAt?: unknown;
+  },
+  nowMs: number = Date.now(),
+): { valid: boolean; error?: string } {
+  const dataUrl = typeof payload.selfieDataUrl === 'string' ? payload.selfieDataUrl.trim() : '';
+  if (!dataUrl || !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl)) {
+    return {
+      valid: false,
+      error: 'Foto selfie wajib diambil langsung dari kamera sebelum menyimpan absensi.',
+    };
+  }
+  if (payload.captureSource !== 'live_camera') {
+    return {
+      valid: false,
+      error: 'Absensi hanya menerima foto selfie langsung dari kamera perangkat (tidak menerima unggah foto).',
+    };
+  }
+  const capturedMs =
+    typeof payload.capturedAt === 'string' ? Date.parse(payload.capturedAt) : Number.NaN;
+  if (!Number.isFinite(capturedMs)) {
+    return {
+      valid: false,
+      error: 'Waktu pengambilan foto selfie tidak valid. Silakan ambil ulang foto kamera.',
+    };
+  }
+  const ageMs = nowMs - capturedMs;
+  if (ageMs > 5 * 60 * 1000 || ageMs < -60 * 1000) {
+    return {
+      valid: false,
+      error: 'Foto selfie sudah kedaluwarsa (> 5 menit). Silakan ambil ulang foto selfie langsung dari kamera.',
+    };
+  }
+  return { valid: true };
+}
+
